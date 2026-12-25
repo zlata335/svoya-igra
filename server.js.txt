@@ -1,0 +1,81 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const path = require('path');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+const PORT = process.env.PORT || 3000;
+const ADMIN_PASSWORD = '2026'; // Пароль ведущего — поменяйте на свой!
+
+let players = [
+  { id: 'p1', name: 'Папа', score: 0 },
+  { id: 'p2', name: 'Мама', score: 0 },
+  { id: 'p3', name: 'Брат', score: 0 },
+  { id: 'p4', name: 'Сестра', score: 0 }
+];
+
+let buzzerLocked = false;
+let firstBuzz = null;
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+io.on('connection', (socket) => {
+  console.log('Подключился:', socket.id);
+
+  socket.emit('state', { players, buzzerLocked, firstBuzz });
+
+  socket.on('buzz', (playerId) => {
+    if (buzzerLocked) return;
+    buzzerLocked = true;
+    firstBuzz = playerId;
+    io.emit('buzzed', { playerId, players });
+  });
+
+  socket.on('changeScore', ({ playerId, delta, password }) => {
+    if (password !== ADMIN_PASSWORD) {
+      socket.emit('error', 'Неверный пароль ведущего');
+      return;
+    }
+    const player = players.find(p => p.id === playerId);
+    if (player) {
+      player.score += delta;
+      io.emit('state', { players, buzzerLocked, firstBuzz });
+    }
+  });
+
+  socket.on('resetBuzz', ({ password }) => {
+    if (password !== ADMIN_PASSWORD) {
+      socket.emit('error', 'Неверный пароль ведущего');
+      return;
+    }
+    buzzerLocked = false;
+    firstBuzz = null;
+    io.emit('state', { players, buzzerLocked, firstBuzz });
+  });
+
+  socket.on('resetScores', ({ password }) => {
+    if (password !== ADMIN_PASSWORD) {
+      socket.emit('error', 'Неверный пароль ведущего');
+      return;
+    }
+    players.forEach(p => p.score = 0);
+    buzzerLocked = false;
+    firstBuzz = null;
+    io.emit('state', { players, buzzerLocked, firstBuzz });
+  });
+
+  socket.on('disconnect', () => {
+    console.log('Отключился:', socket.id);
+  });
+});
+
+server.listen(PORT, () => {
+  console.log(`Сервер запущен на порту ${PORT}`);
+});

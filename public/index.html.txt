@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Своя игра — Онлайн</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background: linear-gradient(135deg, #0f2027, #203a43, #2c5364);
+    color: #fff;
+    min-height: 100vh;
+    padding: 15px;
+  }
+  h1 { text-align: center; font-size: 22px; margin-bottom: 5px; color: #ffd700; }
+  .subtitle { text-align: center; color: #9fd3e8; font-size: 12px; margin-bottom: 15px; }
+
+  .scoreboard {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    max-width: 600px;
+    margin: 0 auto 15px;
+  }
+  .player-card {
+    background: rgba(255,255,255,0.08);
+    border-radius: 12px;
+    padding: 10px;
+    text-align: center;
+    border: 2px solid rgba(255,255,255,0.15);
+  }
+  .player-card.leader { border-color: #ffd700; }
+  .player-name { font-size: 14px; font-weight: bold; color: #9fd3e8; margin-bottom: 4px; }
+  .player-score { font-size: 32px; font-weight: bold; }
+
+  .buzzer-title {
+    text-align: center;
+    font-size: 15px;
+    color: #ffd700;
+    margin: 15px 0 10px;
+  }
+  .buzzer-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    max-width: 600px;
+    margin: 0 auto;
+  }
+  .buzzer-btn {
+    padding: 25px 10px;
+    border-radius: 16px;
+    border: none;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+    color: #fff;
+    transition: all 0.1s;
+  }
+  .buzzer-btn:active { transform: scale(0.95); }
+  .buzzer-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .buzzer-btn:nth-child(1) { background: #e74c3c; }
+  .buzzer-btn:nth-child(2) { background: #3498db; }
+  .buzzer-btn:nth-child(3) { background: #27ae60; }
+  .buzzer-btn:nth-child(4) { background: #9b59b6; }
+
+  .result {
+    text-align: center;
+    font-size: 18px;
+    font-weight: bold;
+    color: #ffd700;
+    min-height: 30px;
+    margin: 15px 0;
+  }
+
+  .admin-panel {
+    max-width: 600px;
+    margin: 15px auto;
+    background: rgba(255,255,255,0.05);
+    border-radius: 12px;
+    padding: 15px;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .admin-panel h2 {
+    font-size: 15px;
+    color: #9fd3e8;
+    margin-bottom: 10px;
+  }
+  .admin-panel input {
+    width: 100%;
+    padding: 8px;
+    border-radius: 8px;
+    border: none;
+    margin-bottom: 10px;
+    font-size: 14px;
+  }
+  .admin-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .admin-row button {
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: none;
+    font-size: 13px;
+    font-weight: bold;
+    cursor: pointer;
+    background: #3498db;
+    color: #fff;
+  }
+  .admin-row button.danger { background: #e74c3c; }
+  .admin-row button.success { background: #27ae60; }
+
+  .score-controls {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .score-controls button {
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: none;
+    font-size: 13px;
+    font-weight: bold;
+    cursor: pointer;
+    color: #fff;
+  }
+  .btn-minus { background: #e74c3c; }
+  .btn-plus { background: #27ae60; }
+</style>
+</head>
+<body>
+
+<h1>🎄 Своя игра — Новый год 🎄</h1>
+<p class="subtitle">Все видят баллы, но меняет их только ведущий</p>
+
+<div class="scoreboard" id="scoreboard"></div>
+
+<div class="buzzer-title">🔔 Кто быстрее нажал — тот и отвечает</div>
+<div class="buzzer-grid" id="buzzerGrid"></div>
+
+<div class="result" id="result"></div>
+
+<div class="admin-panel" id="adminPanel">
+  <h2>⚙️ Панель ведущего (введите пароль)</h2>
+  <input type="password" id="adminPassword" placeholder="Пароль ведущего" />
+  <div class="admin-row">
+    <button onclick="resetBuzz()">Сбросить кнопки</button>
+    <button onclick="resetScores()" class="danger">Сбросить баллы</button>
+  </div>
+  <div class="admin-row">
+<button onclick="changeAll(100)" class="success">+100 всем</button>
+    <button onclick="changeAll(200)" class="success">+200 всем</button>
+    <button onclick="changeAll(-100)" class="danger">-100 всем</button>
+  </div>
+</div>
+
+<script>
+  const socket = io();
+
+  let players = [];
+  let buzzerLocked = false;
+  let firstBuzz = null;
+
+  const scoreboardEl = document.getElementById('scoreboard');
+  const buzzerGridEl = document.getElementById('buzzerGrid');
+  const resultEl = document.getElementById('result');
+
+  socket.on('state', (data) => {
+    players = data.players;
+    buzzerLocked = data.buzzerLocked;
+    firstBuzz = data.firstBuzz;
+    render();
+  });
+
+  socket.on('buzzed', (data) => {
+    players = data.players;
+    buzzerLocked = true;
+    firstBuzz = data.playerId;
+    render();
+  });
+
+  socket.on('error', (msg) => {
+    alert(msg);
+  });
+
+  function render() {
+    const maxScore = Math.max(...players.map(p => p.score), 0);
+
+    scoreboardEl.innerHTML = players.map(p => `
+      <div class="player-card ${p.score === maxScore && maxScore > 0 ? 'leader' : ''}">
+        <div class="player-name">${p.name}</div>
+        <div class="player-score">${p.score}</div>
+        <div class="score-controls">
+          <button class="btn-minus" onclick="changeScore('${p.id}', -100)">−100</button>
+          <button class="btn-plus" onclick="changeScore('${p.id}', 100)">+100</button>
+        </div>
+      </div>
+    `).join('');
+
+    buzzerGridEl.innerHTML = players.map(p => `
+      <button class="buzzer-btn" onclick="buzz('${p.id}')" ${buzzerLocked ? 'disabled' : ''}>
+        ${p.name}
+      </button>
+    `).join('');
+
+    if (firstBuzz) {
+      const p = players.find(x => x.id === firstBuzz);
+      resultEl.textContent = `⚡ Первым нажал: ${p ? p.name : '?'}!`;
+    } else {
+      resultEl.textContent = buzzerLocked ? 'Кнопки заблокированы' : 'Нажмите кнопку, чтобы ответить';
+    }
+  }
+
+  function buzz(playerId) {
+    socket.emit('buzz', playerId);
+  }
+
+  function changeScore(playerId, delta) {
+    const password = document.getElementById('adminPassword').value;
+    socket.emit('changeScore', { playerId, delta, password });
+  }
+
+  function resetBuzz() {
+    const password = document.getElementById('adminPassword').value;
+    socket.emit('resetBuzz', { password });
+  }
+
+  function resetScores() {
+    const password = document.getElementById('adminPassword').value;
+    socket.emit('resetScores', { password });
+  }
+
+  function changeAll(delta) {
+    const password = document.getElementById('adminPassword').value;
+    players.forEach(p => {
+      socket.emit('changeScore', { playerId: p.id, delta, password });
+    });
+  }
+</script>
+
+</body>
+</html>
